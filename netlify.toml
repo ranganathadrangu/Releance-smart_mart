@@ -1,0 +1,15 @@
+# The deployable site is the Vite + React frontend in my-app/.
+# Building from the repository root fails: the root package.json has no build
+# or dev script, and it contains only backend dependencies.
+[build]
+  base = "my-app"
+  # Install my-app's packages (including dev tools such as tsc and vite) as part
+  # of the build, so the build works even when no separate install step runs.
+  command = "npm ci --include=dev && npm run build"
+  publish = "dist"
+
+[build.environment]
+  # Overrides the project-level NODE_VERSION, which is not a valid Node.js
+  # release and makes the "Install dependencies" stage fail.
+  # Vite 8 and Mongoose 9 need Node 20.19 or newer.
+  NODE_VERSION = "22"
