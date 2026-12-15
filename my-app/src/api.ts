@@ -72,6 +72,37 @@ export interface CreateUpiPaymentPayload {
   offerCode: string;
 }
 
+export interface PhonePeCreatePayload {
+  phoneNumber: string;
+  items: UpiPaymentItem[];
+  subtotal: number;
+  gst: number;
+  total: number;
+  discount: number;
+  offerCode: string;
+}
+
+export interface PhonePeCreateResult {
+  paymentId: string;
+  merchantOrderId: string;
+  redirectUrl: string;
+}
+
+export interface PhonePeStatusResult {
+  status: "pending" | "approved" | "rejected";
+  transactionId?: string;
+  utr?: string;
+  amount?: number;
+  note?: string;
+}
+
+export interface PhonePeConfig {
+  configured: boolean;
+  environment: string;
+}
+
+export const PHONEPE_ORDER_STORAGE_KEY = "smartmart_phonepe_order";
+
 export interface RecommendedProduct {
   barcode: string;
   name: string;
@@ -165,6 +196,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ note }),
     }),
+
+  getPhonePeConfig: () => request<PhonePeConfig>("/payments/phonepe/config"),
+  createPhonePePayment: (payload: PhonePeCreatePayload) =>
+    request<PhonePeCreateResult>("/payments/phonepe/create", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getPhonePeStatus: (merchantOrderId: string) =>
+    request<PhonePeStatusResult>(
+      `/payments/phonepe/status/${encodeURIComponent(merchantOrderId)}`
+    ),
 
   getProducts: () => request<ApiProduct[]>("/products"),
   getProductByBarcode: (barcode: string) =>

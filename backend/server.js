@@ -11,6 +11,7 @@ const offerRoutes = require("./routes/offers");
 const productRoutes = require("./routes/products");
 const scanRoutes = require("./routes/scan");
 const paymentRoutes = require("./routes/payments");
+const phonepeRoutes = require("./routes/phonepe");
 const recommendationRoutes = require("./routes/recommendations");
 const chatbotRoutes = require("./routes/chatbot");
 const Product = require("./models/Product");
@@ -73,6 +74,7 @@ app.use("/api/offers", offerRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api", scanRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/payments/phonepe", phonepeRoutes);
 app.use("/api/recommendations", recommendationRoutes);
 app.use("/api/chatbot", chatbotRoutes);
 

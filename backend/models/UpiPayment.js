@@ -13,7 +13,11 @@ const itemSchema = new mongoose.Schema(
 const upiPaymentSchema = new mongoose.Schema(
   {
     phoneNumber: { type: String, default: "" },
-    utr: { type: String, required: true, index: true },
+    utr: { type: String, default: "", index: true },
+    merchantOrderId: { type: String, default: "", index: true },
+    gateway: { type: String, default: "manual" },
+    gatewayOrderId: { type: String, default: "" },
+    gatewayState: { type: String, default: "" },
     amount: { type: Number, required: true },
     subtotal: { type: Number, default: 0 },
     gst: { type: Number, default: 0 },

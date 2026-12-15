@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from "react";
-import { CreditCard, Smartphone, Wallet, ArrowLeft, CheckCircle2, Loader2, QrCode, Lock, ShieldCheck } from "lucide-react";
+import { CreditCard, Smartphone, Wallet, ArrowLeft, CheckCircle2, Loader2, QrCode, Lock, ShieldCheck, Zap } from "lucide-react";
 import { toast, Toaster } from "sonner";
-import { api } from "../../api";
+import { api, PHONEPE_ORDER_STORAGE_KEY } from "../../api";
 import type { CartItem } from "../../types/cart";
 
 interface PaymentScreenProps {
@@ -12,8 +12,10 @@ interface PaymentScreenProps {
   phoneNumber?: string;
   discount?: number;
   offerCode?: string;
+  phonepeOrderId?: string;
   onPaymentComplete: (paymentMethod: string, utrNumber?: string) => Promise<void> | void;
-  onPaymentVerified: () => void;
+  onPaymentVerified: (method?: string) => void;
+  onPhonePeFailed: (message: string) => void;
   onBack: () => void;
 }
 
@@ -58,8 +60,10 @@ export function PaymentScreen({
   phoneNumber = "",
   discount = 0,
   offerCode = "",
+  phonepeOrderId,
   onPaymentComplete,
   onPaymentVerified,
+  onPhonePeFailed,
   onBack,
 }: PaymentScreenProps) {
   const [selectedMethod, setSelectedMethod] = useState("");
@@ -70,8 +74,58 @@ export function PaymentScreen({
   const [expiry, setExpiry] = useState("");
   const [cvv, setCvv] = useState("");
   const [pending, setPending] = useState<PendingPayment | null>(null);
+  const [phonepeConfigured, setPhonepeConfigured] = useState<boolean | null>(null);
   const verifiedRef = useRef(onPaymentVerified);
   verifiedRef.current = onPaymentVerified;
+  const phonepeFailedRef = useRef(onPhonePeFailed);
+  phonepeFailedRef.current = onPhonePeFailed;
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getPhonePeConfig()
+      .then((config) => {
+        if (active) setPhonepeConfigured(config.configured);
+      })
+      .catch(() => {
+        if (active) setPhonepeConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!phonepeOrderId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+
+    const check = async () => {
+      try {
+        const result = await api.getPhonePeStatus(phonepeOrderId);
+        if (!active) return;
+
+        if (result.status === "approved") {
+          toast.success("Payment successful. Your bill is ready.");
+          verifiedRef.current("phonepe");
+          return;
+        }
+        if (result.status === "rejected") {
+          phonepeFailedRef.current(result.note || "Payment failed. Please try again.");
+          return;
+        }
+      } catch {
+        // keep polling quietly
+      }
+      if (active) timer = setTimeout(check, 2500);
+    };
+
+    check();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [phonepeOrderId]);
 
   const paymentMethods = [
     { id: "upi", name: "UPI / QR", icon: Smartphone },
@@ -146,6 +200,51 @@ export function PaymentScreen({
     }
   };
 
+  const startPhonePe = async () => {
+    setProcessing(true);
+    try {
+      const created = await api.createPhonePePayment({
+        phoneNumber,
+        items: cart.map((item) => ({
+          barcode: item.barcode,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+        })),
+        subtotal,
+        gst,
+        total,
+        discount,
+        offerCode,
+      });
+      sessionStorage.setItem(
+        PHONEPE_ORDER_STORAGE_KEY,
+        JSON.stringify({
+          merchantOrderId: created.merchantOrderId,
+          cart,
+          subtotal,
+          gst,
+          total,
+          discount,
+          offerCode,
+          phoneNumber,
+        })
+      );
+      window.location.href = created.redirectUrl;
+    } catch (err) {
+      setProcessing(false);
+      toast.error(err instanceof Error ? err.message : "Could not start the PhonePe payment.");
+    }
+  };
+
+  const submitManualUpi = async () => {
+    if (!/^\d{12}$/.test(utr.trim())) {
+      toast.error("Enter the 12-digit UPI reference (UTR) from your payment.");
+      return;
+    }
+    await submitUpiForVerification();
+  };
+
   const handlePayment = async () => {
     if (!selectedMethod) {
       toast.error("Please select a payment method");
@@ -153,11 +252,7 @@ export function PaymentScreen({
     }
 
     if (isUpi) {
-      if (!/^\d{12}$/.test(utr.trim())) {
-        toast.error("Pay via the QR, then enter the 12-digit UPI reference (UTR).");
-        return;
-      }
-      await submitUpiForVerification();
+      await startPhonePe();
       return;
     }
 
@@ -213,7 +308,19 @@ export function PaymentScreen({
 
       <div className="max-w-5xl mx-auto p-4 md:p-6 grid md:grid-cols-3 gap-6">
         <div className="md:col-span-2 space-y-4">
-          {pending ? (
+          {phonepeOrderId ? (
+            <div className="bg-white border border-gray-200 rounded-lg p-6 flex flex-col items-center text-center">
+              <div className="w-14 h-14 rounded-full bg-indigo-50 flex items-center justify-center mb-4">
+                <Loader2 className="w-7 h-7 text-indigo-600 animate-spin" />
+              </div>
+              <h3 className="text-base font-semibold text-gray-900">Confirming your PhonePe payment</h3>
+              <p className="text-sm text-gray-600 mt-2 max-w-md">
+                We are verifying the payment of <span className="font-semibold">₹{total.toFixed(2)}</span> with PhonePe.
+                This usually takes a few seconds. Your bill will open automatically once the payment succeeds.
+              </p>
+              <p className="mt-4 text-xs text-gray-500">Please keep this page open.</p>
+            </div>
+          ) : pending ? (
             <div className="bg-white border border-gray-200 rounded-lg p-6 flex flex-col items-center text-center">
               <div className="w-14 h-14 rounded-full bg-blue-50 flex items-center justify-center mb-4">
                 <Loader2 className="w-7 h-7 text-blue-600 animate-spin" />
@@ -267,43 +374,69 @@ export function PaymentScreen({
 
               {isUpi && (
                 <div className="bg-white border border-gray-200 rounded-lg p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <QrCode className="w-5 h-5 text-gray-700" />
-                    <h3 className="text-sm font-semibold text-gray-900">Scan & pay with PhonePe / UPI</h3>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Zap className="w-5 h-5 text-indigo-600" />
+                    <h3 className="text-sm font-semibold text-gray-900">Instant UPI payment</h3>
+                    <span className="ml-auto text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700">Fastest</span>
                   </div>
-                  <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
-                    <img
-                      src="/upi/upi.jpg"
-                      alt="PhonePe UPI QR code"
-                      className="w-48 h-48 object-contain rounded-md border border-gray-200 bg-white p-2"
-                      onError={(e) => {
-                        const img = e.target as HTMLImageElement;
-                        if (!img.dataset.fallback) {
-                          img.dataset.fallback = "1";
-                          img.src = "/upi-qr.jpeg";
-                        }
-                      }}
-                    />
-                    <div className="flex-1 w-full">
-                      <p className="text-xs uppercase tracking-wide text-gray-500">Amount to pay</p>
-                      <p className="text-2xl font-semibold text-gray-900 mb-1">₹{total.toFixed(2)}</p>
-                      <p className="text-xs text-gray-500 mb-3">Paying to <span className="font-medium text-gray-700">{STORE_UPI_NUMBER}</span></p>
-                      <ol className="text-sm text-gray-600 list-decimal list-inside space-y-1 mb-4">
-                        <li>Scan the QR with PhonePe or any UPI app.</li>
-                        <li>Pay the exact amount shown above.</li>
-                        <li>Enter the 12-digit UPI reference (UTR) below.</li>
-                      </ol>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">UPI reference (UTR)</label>
-                      <input
-                        inputMode="numeric"
-                        value={utr}
-                        onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                        placeholder="12-digit UTR"
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  <p className="text-sm text-gray-600">
+                    Tap <span className="font-medium">Pay ₹{total.toFixed(2)} with PhonePe</span> below. The amount is filled in
+                    automatically — just approve it in your UPI app. Your bill prints the moment the payment succeeds, with no
+                    counter approval needed.
+                  </p>
+                  {phonepeConfigured === false && (
+                    <p className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">
+                      Instant PhonePe checkout is not configured yet. Add your PhonePe Client ID and Secret on the server to enable
+                      it, or use manual UPI below.
+                    </p>
+                  )}
+
+                  <div className="mt-4 pt-4 border-t border-gray-200">
+                    <div className="flex items-center gap-2 mb-3">
+                      <QrCode className="w-4 h-4 text-gray-600" />
+                      <p className="text-xs uppercase tracking-wide text-gray-500">Or scan & pay manually</p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
+                      <img
+                        src="/upi/upi.jpg"
+                        alt="PhonePe UPI QR code"
+                        className="w-48 h-48 object-contain rounded-md border border-gray-200 bg-white p-2"
+                        onError={(e) => {
+                          const img = e.target as HTMLImageElement;
+                          if (!img.dataset.fallback) {
+                            img.dataset.fallback = "1";
+                            img.src = "/upi-qr.jpeg";
+                          }
+                        }}
                       />
-                      <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-500">
-                        <ShieldCheck className="w-3.5 h-3.5" /> Two-step check: the store verifies the payment before your bill is generated.
-                      </p>
+                      <div className="flex-1 w-full">
+                        <p className="text-xs uppercase tracking-wide text-gray-500">Amount to pay</p>
+                        <p className="text-2xl font-semibold text-gray-900 mb-1">₹{total.toFixed(2)}</p>
+                        <p className="text-xs text-gray-500 mb-3">Paying to <span className="font-medium text-gray-700">{STORE_UPI_NUMBER}</span></p>
+                        <ol className="text-sm text-gray-600 list-decimal list-inside space-y-1 mb-4">
+                          <li>Scan the QR with PhonePe or any UPI app.</li>
+                          <li>Pay the exact amount shown above.</li>
+                          <li>Enter the 12-digit UPI reference (UTR) below.</li>
+                        </ol>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">UPI reference (UTR)</label>
+                        <input
+                          inputMode="numeric"
+                          value={utr}
+                          onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))}
+                          placeholder="12-digit UTR"
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        />
+                        <button
+                          onClick={submitManualUpi}
+                          disabled={processing || utr.trim().length !== 12}
+                          className="mt-3 w-full py-2 rounded-md font-medium border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          Submit UTR for store verification
+                        </button>
+                        <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-500">
+                          <ShieldCheck className="w-3.5 h-3.5" /> Manual UPI is checked by the store before your bill is generated.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -403,7 +536,7 @@ export function PaymentScreen({
               {processing ? (
                 <><Loader2 className="w-4 h-4 animate-spin" /> {pending ? "Waiting for store..." : "Processing..."}</>
               ) : isUpi ? (
-                "Submit UTR for verification"
+                `Pay ₹${total.toFixed(2)} with PhonePe`
               ) : isCard ? (
                 `Pay ₹${total.toFixed(2)}`
               ) : (
@@ -411,7 +544,7 @@ export function PaymentScreen({
               )}
             </button>
             <p className="text-xs text-gray-500 mt-3 text-center">
-              {isUpi ? "Bill is generated only after the store confirms your UPI payment." : "Bill is shown only after a successful payment."}
+              {isUpi ? "Secure payment via PhonePe — your bill is generated automatically after payment." : "Bill is shown only after a successful payment."}
             </p>
           </div>
         </div>

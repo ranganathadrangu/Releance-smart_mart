@@ -1,7 +1,7 @@
-﻿import React, { useState, Suspense } from "react";
+﻿import React, { useState, useEffect, Suspense } from "react";
 import type { CartItem } from "./types/cart";
 import { Toaster, toast } from "sonner";
-import { api } from "./api";
+import { api, PHONEPE_ORDER_STORAGE_KEY } from "./api";
 
 // Lazy load components for faster initial load
 const ScannerScreen = React.lazy(() => import("./components/ui/ScanaerScreen").then(module => ({ default: module.ScannerScreen })));
@@ -54,6 +54,45 @@ function App() {
   const [paymentMethod, setPaymentMethod] = useState("");
   const [offerCode, setOfferCode] = useState("");
   const [discount, setDiscount] = useState(0);
+  const [phonepeOrderId, setPhonepeOrderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("phonepe") !== "return") return;
+
+    const orderId = params.get("orderId") || "";
+    const raw = sessionStorage.getItem(PHONEPE_ORDER_STORAGE_KEY);
+    window.history.replaceState({}, "", window.location.pathname);
+
+    if (!orderId || !raw) return;
+
+    try {
+      const saved = JSON.parse(raw) as {
+        merchantOrderId?: string;
+        cart?: CartItem[];
+        subtotal?: number;
+        gst?: number;
+        total?: number;
+        discount?: number;
+        offerCode?: string;
+        phoneNumber?: string;
+      };
+      if (saved.merchantOrderId !== orderId) return;
+
+      setCart(saved.cart || []);
+      setSubtotal(saved.subtotal || 0);
+      setGst(saved.gst || 0);
+      setTotal(saved.total || 0);
+      setDiscount(saved.discount || 0);
+      setOfferCode(saved.offerCode || "");
+      if (saved.phoneNumber) setPhoneNumber(saved.phoneNumber);
+      setPhonepeOrderId(orderId);
+      setCurrentScreen("payment");
+      toast.info("Confirming your payment with PhonePe...");
+    } catch {
+      // ignore malformed saved order
+    }
+  }, []);
 
   const handleUserLogin = (phone: string) => {
     setPhoneNumber(phone);
@@ -147,9 +186,18 @@ function App() {
     }
   };
 
-  const handlePaymentVerified = () => {
-    setPaymentMethod("upi");
+  const handlePaymentVerified = (method = "upi") => {
+    setPaymentMethod(method);
+    setPhonepeOrderId(null);
+    sessionStorage.removeItem(PHONEPE_ORDER_STORAGE_KEY);
     setCurrentScreen("receipt");
+  };
+
+  const handlePhonePeFailed = (message: string) => {
+    setPhonepeOrderId(null);
+    sessionStorage.removeItem(PHONEPE_ORDER_STORAGE_KEY);
+    setCurrentScreen("payment");
+    toast.error(message || "Payment was not completed. Please try again.");
   };
 
   const handleStartNew = () => {
@@ -160,6 +208,8 @@ function App() {
     setPaymentMethod("");
     setOfferCode("");
     setDiscount(0);
+    setPhonepeOrderId(null);
+    sessionStorage.removeItem(PHONEPE_ORDER_STORAGE_KEY);
     setCurrentScreen("scanner");
   };
 
@@ -231,7 +281,7 @@ function App() {
                   phoneNumber={phoneNumber}
                 />
               )}
-              {currentScreen === "payment" && <PaymentScreen cart={cart} subtotal={subtotal} gst={gst} total={total} phoneNumber={phoneNumber} discount={discount} offerCode={offerCode} onPaymentComplete={handlePaymentComplete} onPaymentVerified={handlePaymentVerified} onBack={() => setCurrentScreen("scanner")} />}
+              {currentScreen === "payment" && <PaymentScreen cart={cart} subtotal={subtotal} gst={gst} total={total} phoneNumber={phoneNumber} discount={discount} offerCode={offerCode} phonepeOrderId={phonepeOrderId || undefined} onPaymentComplete={handlePaymentComplete} onPaymentVerified={handlePaymentVerified} onPhonePeFailed={handlePhonePeFailed} onBack={() => setCurrentScreen("scanner")} />}
               {currentScreen === "receipt" && <ReceiptScreen cart={cart} subtotal={subtotal} gst={gst} total={total} paymentMethod={paymentMethod} discount={discount} offerCode={offerCode} onStartNew={handleStartNew} />}
               {currentScreen === "change-password-otp" && <OTPVerification phoneNumber={phoneNumber} type="admin-change" onVerify={handlePasswordChangeOTPVerify} onBack={() => setCurrentScreen("scanner")} />}
               {currentScreen === "change-password" && <AdminPasswordChange adminData={{ phoneNumber, password: "" }} onComplete={handlePasswordChangeComplete} onCancel={() => setCurrentScreen("scanner")} />}
